@@ -88,7 +88,7 @@ const VIEW_NOTES = ['Today', 'Phase 1', 'Phase 1 + Phase 2, Kiewit plan: two she
   'Phase 1 + Phase 2, workshop slide 12: three sheds', 'Original rough-in: see-through blocks over today'];
 
 THREE.ColorManagement.enabled = false;
-const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
+const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance', logarithmicDepthBuffer: true});   // no flicker where water meets shore
 renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
 renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
 renderer.setSize(innerWidth, innerHeight);
@@ -368,6 +368,7 @@ cv.addEventListener('pointercancel', ev => lift(ev, true));
 controls.addEventListener('change', want);
 addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); want(); });
 
+window.mapLook = (p, t) => { camera.position.set(...p); controls.target.set(...t); controls.update(); want(); };   // for checking views
 goSpot('aerial');
 loop();
 start().catch(err => { $('#ltxt').textContent = 'Could not load the model: ' + err.message; console.error(err); });
