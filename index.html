@@ -221,15 +221,15 @@ function makeLabels(list) {
   }
 }
 async function start() {
-  const man = await (await fetch('manifest.json')).json();
+  const man = await (await fetch('manifest.json', {cache: 'no-cache'})).json();
   total = Object.values(man.packs).reduce((a, b) => a + Math.ceil(b / 3) * 4, 0) + (man.tex || 0);
   $('#info').textContent = 'Model ' + man.version + ', exported ' + man.date;
   makeLabels(man.labels);
   const order = ['core', 'mount', 'ship', 'phase', 'rough'].filter(p => man.packs[p]);
   let tex = null;
   for (const p of order) {
-    if (p === 'mount') tex = await loadTex('mountains_near.jpg');
-    const buf = unb64(await fetchBytes(p + '.b64.txt'));
+    if (p === 'mount') tex = await loadTex('mountains_near.jpg?b=' + (man.build || 0));
+    const buf = unb64(await fetchBytes(p + '.b64.txt?b=' + (man.build || 0)));
     for (const e of man.buckets) if (e.pack === p) build(e, buf, tex);
     applyVisibility();
     if (p === 'core') { $('#load').style.display = 'none'; }
