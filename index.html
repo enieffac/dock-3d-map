@@ -1,0 +1,377 @@
+﻿<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>Dock 3D map</title>
+<style>
+/* VOICE  plain site tool, few words, big thumb targets
+   IDEA   a yard radio panel laid over the dock: chunky labelled buttons on a strip
+   PICTURE the dock model itself, full screen
+   COLOUR sky and water from the scene; buttons white on slate; expansion orange as the one accent
+   TYPE   system UI font, 13 to 15 px labels
+   LAYOUT  views across the top, toggles and camera spots along the bottom, compass top right */
+:root{--ink:#0f1a22;--panel:rgba(255,255,255,.92);--line:rgba(15,26,34,.14);--on:#f07a12;--onink:#fff}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{margin:0;height:100%;overflow:hidden;background:#a9c4d8;color:var(--ink);font:14px/1.3 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
+canvas{display:block;touch-action:none}
+#bar,#foot{position:fixed;left:0;right:0;display:flex;gap:6px;padding:8px max(8px,env(safe-area-inset-left));overflow-x:auto;scrollbar-width:none;z-index:5}
+#bar::-webkit-scrollbar,#foot::-webkit-scrollbar{display:none}
+#bar{top:0;padding-top:max(8px,env(safe-area-inset-top))}
+#foot{bottom:0;padding-bottom:max(8px,env(safe-area-inset-bottom));flex-direction:column;gap:6px}
+.row{display:flex;gap:6px;overflow-x:auto;scrollbar-width:none}.row::-webkit-scrollbar{display:none}
+button{flex:none;min-height:44px;padding:0 14px;border:1px solid var(--line);border-radius:12px;background:var(--panel);color:var(--ink);font:600 14px/1 inherit;font-family:inherit;box-shadow:0 1px 4px rgba(0,0,0,.18);cursor:pointer}
+button[aria-pressed=true]{background:var(--on);color:var(--onink);border-color:transparent}
+button:disabled{opacity:.45}
+#next{position:sticky;left:0;z-index:1;background:#0f1a22;color:#fff;border-color:transparent}
+button:focus-visible{outline:3px solid #1d6fd6;outline-offset:1px}
+.tog{font-weight:500}
+.tog::before{content:"";display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:7px;border:2px solid currentColor;vertical-align:-1px}
+.tog[aria-pressed=true]::before{background:currentColor}
+#labels{position:fixed;inset:0;pointer-events:none;z-index:2;overflow:hidden}
+.lb{position:absolute;left:0;top:0;transform:translate(-50%,-100%);white-space:pre;text-align:center;font:600 12px/1.2 inherit;font-family:inherit;color:#fff;text-shadow:0 0 3px #000,0 0 3px #000,0 1px 2px #000;will-change:transform}
+.lb.today{color:#fff6c8}
+#compass{position:fixed;right:max(10px,env(safe-area-inset-right));top:calc(max(8px,env(safe-area-inset-top)) + 54px);width:46px;height:46px;border-radius:50%;background:var(--panel);box-shadow:0 1px 4px rgba(0,0,0,.2);z-index:4}
+#compass svg{width:100%;height:100%}
+#info{position:fixed;left:max(10px,env(safe-area-inset-left));top:calc(max(8px,env(safe-area-inset-top)) + 58px);z-index:4;font-size:12px;color:#0f1a22;background:rgba(255,255,255,.75);padding:4px 8px;border-radius:8px;pointer-events:auto;cursor:pointer}
+#load{position:fixed;inset:0;display:grid;place-items:center;z-index:9;background:#a9c4d8}
+#load div{width:min(320px,80vw);text-align:center;font-weight:600}
+#load i{display:block;height:8px;margin-top:10px;border-radius:4px;background:rgba(255,255,255,.5);overflow:hidden}
+#load b{display:block;height:100%;width:0;background:var(--on)}
+#note{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(max(8px,env(safe-area-inset-bottom)) + 112px);z-index:4;background:rgba(15,26,34,.82);color:#fff;padding:6px 12px;border-radius:10px;font-size:13px;max-width:92vw;text-align:center;opacity:0;transition:opacity .3s}
+@media (prefers-reduced-motion:reduce){#note{transition:none}}
+</style>
+</head>
+<body>
+<div id="load"><div>Loading the dock<i><b id="lbar"></b></i><small id="ltxt">starting</small></div></div>
+<nav id="bar" aria-label="Site views">
+  <button id="next" title="Next view">Next view &#8250;</button>
+  <button data-view="0" aria-pressed="true">Today</button>
+  <button data-view="1" aria-pressed="false">Phase 1</button>
+  <button data-view="2" aria-pressed="false">P1 + P2: Kiewit plan</button>
+  <button data-view="3" aria-pressed="false">P1 + P2: workshop slide</button>
+  <button data-view="4" aria-pressed="false">Rough-in blocks</button>
+</nav>
+<div id="labels"></div>
+<div id="compass" title="North"><svg viewBox="-23 -23 46 46"><g id="needle"><path d="M0-16 6 4H-6Z" fill="#d23"/><path d="M0 16 6 4H-6Z" fill="#889"/><text x="0" y="-5" font-size="9" font-weight="700" text-anchor="middle" fill="#fff">N</text></g></svg></div>
+<div id="info" title="Tap for frame counter"></div>
+<div id="note"></div>
+<div id="foot">
+  <div class="row" aria-label="Show or hide">
+    <button class="tog" id="t-ramps" aria-pressed="true">Ramps</button>
+    <button class="tog" id="t-paths" aria-pressed="true">Truck paths</button>
+    <button class="tog" id="t-labels" aria-pressed="true">Labels</button>
+    <button class="tog" id="t-ship" aria-pressed="true">Ship</button>
+  </div>
+  <div class="row" aria-label="Camera spots">
+    <button data-spot="aerial">From the south-east</button>
+    <button data-spot="top">From above</button>
+    <button data-spot="gate">Main gate</button>
+    <button data-spot="water">From the water</button>
+    <button data-spot="reset">Reset</button>
+  </div>
+</div>
+<script type="importmap">{"imports":{"three":"https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.min.js","three/addons/":"https://cdn.jsdelivr.net/npm/three@0.170.0/examples/jsm/"}}</script>
+<script type="module">
+import * as THREE from 'three';
+import {OrbitControls} from 'three/addons/controls/OrbitControls.js';
+{
+const $ = s => document.querySelector(s);
+const WATER_Y = -0.5, YARD = 6.4;
+const SPOTS = {   // the game's own expansion shot spots (expansion.gd _shots): position, then pitch / yaw in degrees
+  aerial: {p: [150, 130, 190], r: [-27, 35]},
+  top:    {top: [58.5, -39.25], size: 357},
+  gate:   {p: [-64, YARD + 1.7, -101.5], r: [0, -135]},
+  water:  {p: [215, 16, -175], r: [-9, 143]},
+};
+const VIEW_NOTES = ['Today', 'Phase 1', 'Phase 1 + Phase 2, Kiewit plan: two sheds end to end',
+  'Phase 1 + Phase 2, workshop slide 12: three sheds', 'Original rough-in: see-through blocks over today'];
+
+THREE.ColorManagement.enabled = false;
+const renderer = new THREE.WebGLRenderer({antialias: true, powerPreference: 'high-performance'});
+renderer.outputColorSpace = THREE.LinearSRGBColorSpace;
+renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+renderer.setSize(innerWidth, innerHeight);
+document.body.prepend(renderer.domElement);
+const scene = new THREE.Scene();
+scene.background = new THREE.Color(0xa9c4d8);
+scene.fog = new THREE.Fog(0xa9c4d8, 3000, 30000);
+const camera = new THREE.PerspectiveCamera(50, innerWidth / innerHeight, 1, 60000);
+scene.add(new THREE.HemisphereLight(0xdfeaf5, 0x5b5a50, 1.35));
+const sun = new THREE.DirectionalLight(0xffffff, 1.6);
+sun.position.set(-300, 600, 250);
+scene.add(sun);
+const water = new THREE.Mesh(new THREE.PlaneGeometry(60000, 60000), new THREE.MeshLambertMaterial({color: 0x3c6378}));
+water.rotation.x = -Math.PI / 2; water.position.y = WATER_Y;
+scene.add(water);
+
+const controls = new OrbitControls(camera, renderer.domElement);
+controls.enableDamping = true; controls.dampingFactor = 0.12;
+controls.minDistance = 4; controls.maxDistance = 9000;
+controls.maxPolarAngle = Math.PI * 0.495;
+controls.screenSpacePanning = false;
+controls.touches = {ONE: THREE.TOUCH.ROTATE, TWO: THREE.TOUCH.DOLLY_PAN};
+
+// ---------- state
+const st = {view: 0, ramps: true, paths: true, labels: true, ship: true};
+const meshes = [];   // {obj, e}
+let labels = [];
+let dirty = true;
+const want = () => { dirty = true; };
+
+function stateBit() {
+  if (st.view === 0 || st.view === 4) return 0;
+  return [0, 1, 3, 5][st.view] + (st.ramps ? 0 : 1);
+}
+function applyVisibility() {
+  const bit = 1 << stateBit();
+  for (const m of meshes) {
+    const e = m.e;
+    let on = e.rough ? st.view === 4 : (e.sig & bit) !== 0;
+    if (e.cat === 'routes' && !st.paths) on = false;
+    if (e.cat === 'ship' && !st.ship) on = false;
+    m.obj.visible = on;
+  }
+  for (const l of labels) {
+    let on = st.labels && (l.r ? st.view === 4 : (l.s & bit) !== 0);
+    if (l.k === 'exp' && st.view === 4 && !l.r) on = false;
+    l.on = on;
+    if (!on) l.el.style.display = 'none';
+  }
+  $('#t-ramps').disabled = st.view === 0 || st.view === 4;
+  want();
+}
+
+// ---------- loading
+const mats = {};
+function material(flags, tex) {
+  const key = flags + (tex ? 't' : '');
+  if (mats[key]) return mats[key];
+  let m;
+  const trans = (flags & 2) !== 0, through = (flags & 4) !== 0;
+  if (flags & 16) m = new THREE.LineBasicMaterial({vertexColors: true, transparent: true});
+  else if (flags & 1) m = new THREE.MeshBasicMaterial({vertexColors: true, side: THREE.DoubleSide});
+  else m = new THREE.MeshLambertMaterial({vertexColors: true, side: THREE.DoubleSide, map: tex || null});
+  if (trans) { m.transparent = true; m.depthWrite = false; }
+  if (through) { m.depthTest = false; m.transparent = true; m.depthWrite = false; }
+  if (!(flags & 1) && !(flags & 16)) m.fog = !!tex || true;
+  return mats[key] = m;
+}
+function build(e, buf, tex) {
+  const n = e.verts;
+  const q = new Uint16Array(buf, e.pos, n * 3);
+  const pos = new Float32Array(n * 3);
+  for (let i = 0; i < n; i++) {
+    pos[i * 3] = e.min[0] + q[i * 3] / 65535 * e.span[0];
+    pos[i * 3 + 1] = e.min[1] + q[i * 3 + 1] / 65535 * e.span[1];
+    pos[i * 3 + 2] = e.min[2] + q[i * 3 + 2] / 65535 * e.span[2];
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  g.setAttribute('color', new THREE.BufferAttribute(new Uint8Array(buf, e.col, n * 4), 4, true));
+  if (e.uv !== undefined) g.setAttribute('uv', new THREE.BufferAttribute(new Uint16Array(buf, e.uv, n * 2), 2, true));
+  g.setIndex(new THREE.BufferAttribute(e.i16 ? new Uint16Array(buf, e.idx, e.count) : new Uint32Array(buf, e.idx, e.count), 1));
+  if (!(e.flags & 16)) g.computeVertexNormals();
+  g.computeBoundingSphere();
+  const mat = material(e.flags, e.uv !== undefined ? tex : null);
+  const obj = (e.flags & 16) ? new THREE.LineSegments(g, mat) : new THREE.Mesh(g, mat);
+  obj.matrixAutoUpdate = false;
+  if (e.flags & 4) obj.renderOrder = 10 + (e.cat === 'routes' ? 1 : 0);
+  else if (e.flags & 2) obj.renderOrder = 5;
+  scene.add(obj);
+  meshes.push({obj, e});
+}
+let got = 0, total = 1;
+function progress() {
+  $('#lbar').style.width = Math.min(100, got / total * 100).toFixed(1) + '%';
+  $('#ltxt').textContent = (got / 1048576).toFixed(1) + ' of ' + (total / 1048576).toFixed(1) + ' MB';
+}
+async function fetchBytes(url) {
+  const r = await fetch(url);
+  if (!r.ok) throw new Error(url + ' ' + r.status);
+  if (!r.body) { const b = await r.arrayBuffer(); got += b.byteLength; progress(); return b; }
+  const rd = r.body.getReader(); const parts = []; let len = 0;
+  for (;;) { const {done, value} = await rd.read(); if (done) break; parts.push(value); len += value.length; got += value.length; progress(); }
+  const out = new Uint8Array(len); let o = 0; for (const p of parts) { out.set(p, o); o += p.length; }
+  return out.buffer;
+}
+function unb64(ab) {   // packs are served as base64 text (the host serves no raw binary files)
+  const s = new TextDecoder().decode(ab).replace(/\s+/g, '');
+  const bin = atob(s); const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+}
+async function loadTex(url) {
+  try {
+    const b = await fetchBytes(url);
+    const bmp = await createImageBitmap(new Blob([b], {type: 'image/jpeg'}));
+    const t = new THREE.Texture(bmp); t.flipY = false; t.anisotropy = 4; t.needsUpdate = true;
+    return t;
+  } catch (err) { console.warn(err); return null; }
+}
+function makeLabels(list) {
+  const box = $('#labels');
+  for (const l of list) {
+    const el = document.createElement('div');
+    el.className = 'lb' + (l.k === 'today' ? ' today' : '');
+    el.textContent = l.t;
+    el.style.display = 'none';
+    box.appendChild(el);
+    labels.push({...l, el, v: new THREE.Vector3(...l.p), on: false});
+  }
+}
+async function start() {
+  const man = await (await fetch('manifest.json')).json();
+  total = Object.values(man.packs).reduce((a, b) => a + Math.ceil(b / 3) * 4, 0) + (man.tex || 0);
+  $('#info').textContent = 'Model ' + man.version + ', exported ' + man.date;
+  makeLabels(man.labels);
+  const order = ['core', 'mount', 'ship', 'phase', 'rough'].filter(p => man.packs[p]);
+  let tex = null;
+  for (const p of order) {
+    if (p === 'mount') tex = await loadTex('mountains_near.jpg');
+    const buf = unb64(await fetchBytes(p + '.b64.txt'));
+    for (const e of man.buckets) if (e.pack === p) build(e, buf, tex);
+    applyVisibility();
+    if (p === 'core') { $('#load').style.display = 'none'; }
+  }
+  $('#load').style.display = 'none';
+  note('Drag to turn, pinch to zoom, two fingers to slide');
+}
+
+// ---------- camera spots
+function goSpot(name) {
+  if (name === 'reset') name = 'aerial';
+  const s = SPOTS[name];
+  if (s.top) {
+    const d = s.size / 2 / Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) / Math.min(1, camera.aspect);
+    controls.target.set(s.top[0], YARD, s.top[1]);
+    camera.position.set(s.top[0], YARD + d, s.top[1] + 0.01);
+  } else {
+    const pitch = THREE.MathUtils.degToRad(s.r[0]), yaw = THREE.MathUtils.degToRad(s.r[1]);
+    const f = new THREE.Vector3(-Math.sin(yaw) * Math.cos(pitch), Math.sin(pitch), -Math.cos(yaw) * Math.cos(pitch));
+    const dist = f.y < -0.05 ? (s.p[1] - YARD) / -f.y : 60;
+    camera.position.set(...s.p);
+    controls.target.copy(camera.position).addScaledVector(f, dist);
+  }
+  controls.update(); want();
+}
+
+// ---------- labels and compass each drawn frame
+const tmp = new THREE.Vector3();
+function placeLabels() {
+  const w = innerWidth, h = innerHeight;
+  const cand = [];
+  for (const l of labels) {
+    if (!l.on) continue;
+    l.d = camera.position.distanceTo(l.v);
+    tmp.copy(l.v).project(camera);
+    const show = tmp.z < 1 && tmp.z > -1 && Math.abs(tmp.x) < 1.1 && Math.abs(tmp.y) < 1.1 && l.d < (l.k === 'today' ? 1400 : 1100);
+    if (!show) { l.el.style.display = 'none'; continue; }
+    l.x = (tmp.x + 1) / 2 * w; l.y = (1 - tmp.y) / 2 * h;
+    cand.push(l);
+  }
+  // nearest first; a label that would sit on top of one already placed waits until you zoom in
+  cand.sort((a, b) => a.d - b.d);
+  const placed = [];
+  for (const l of cand) {
+    const lines = l.t.split('\n');
+    const bw = Math.max(...lines.map(s => s.length)) * 6.6 + 6, bh = lines.length * 14.5 + 2;
+    const r = [l.x - bw / 2, l.y - bh, l.x + bw / 2, l.y];
+    if (placed.some(p => r[0] < p[2] && r[2] > p[0] && r[1] < p[3] && r[3] > p[1])) { l.el.style.display = 'none'; continue; }
+    placed.push(r);
+    l.el.style.display = '';
+    l.el.style.opacity = l.d > 700 ? Math.max(0, 1 - (l.d - 700) / 400).toFixed(2) : '1';
+    l.el.style.transform = `translate(${l.x.toFixed(1)}px,${l.y.toFixed(1)}px) translate(-50%,-100%)`;
+  }
+  const az = Math.atan2(camera.position.x - controls.target.x, camera.position.z - controls.target.z);
+  $('#needle').setAttribute('transform', `rotate(${THREE.MathUtils.radToDeg(az).toFixed(1)})`);
+}
+
+// ---------- frame counter (tap the model line)
+let fpsOn = false, frames = 0, last = performance.now(), fpsText = '';
+$('#info').addEventListener('click', () => { fpsOn = !fpsOn; want(); if (!fpsOn) $('#info').dataset.f = ''; });
+
+function loop() {
+  requestAnimationFrame(loop);
+  const moved = controls.update();
+  // keep the view on the site and above the ground
+  const t = controls.target;
+  t.x = THREE.MathUtils.clamp(t.x, -2500, 2500); t.z = THREE.MathUtils.clamp(t.z, -2500, 2500); t.y = THREE.MathUtils.clamp(t.y, -2, 400);
+  if (camera.position.y < WATER_Y + 1.5) camera.position.y = WATER_Y + 1.5;
+  if (!(moved || dirty || fpsOn)) return;
+  dirty = false;
+  renderer.render(scene, camera);
+  placeLabels();
+  if (fpsOn) {
+    frames++;
+    const now = performance.now();
+    if (now - last > 1000) {
+      fpsText = `${Math.round(frames * 1000 / (now - last))} fps, ${renderer.info.render.calls} draws, ${(renderer.info.render.triangles / 1000).toFixed(0)}k triangles`;
+      frames = 0; last = now;
+    }
+    $('#info').textContent = fpsText || '...';
+  }
+}
+
+let noteTimer = 0;
+function note(text) {
+  const n = $('#note'); n.textContent = text; n.style.opacity = '1';
+  clearTimeout(noteTimer); noteTimer = setTimeout(() => { n.style.opacity = '0'; }, 2600);
+}
+
+// ---------- buttons
+function setView(v) {
+  st.view = v;
+  for (const o of document.querySelectorAll('[data-view]')) {
+    o.setAttribute('aria-pressed', String(+o.dataset.view === v));
+    if (+o.dataset.view === v) o.scrollIntoView({block: 'nearest', inline: 'center'});
+  }
+  applyVisibility(); note(VIEW_NOTES[st.view]);
+}
+for (const b of document.querySelectorAll('[data-view]')) b.addEventListener('click', () => setView(+b.dataset.view));
+$('#next').addEventListener('click', () => setView((st.view + 1) % 5));
+for (const [id, key, words] of [['#t-ramps', 'ramps', ['No ramps: trucks drive in on the floor', 'Ramps on (red = does not fit)']],
+    ['#t-paths', 'paths', ['Paths hidden', 'Red = truck routes']], ['#t-labels', 'labels', ['Labels off', 'Labels on']],
+    ['#t-ship', 'ship', ['Ship hidden', 'Ship shown']]]) {
+  $(id).addEventListener('click', () => {
+    st[key] = !st[key]; $(id).setAttribute('aria-pressed', String(st[key])); applyVisibility(); note(words[+st[key]]);
+  });
+}
+for (const b of document.querySelectorAll('[data-spot]')) b.addEventListener('click', () => goSpot(b.dataset.spot));
+// Double tap centres on that spot. Only a real tap counts: one finger, short, hardly moved, and no
+// second finger anywhere in the gesture. (Lifting two fingers after a pinch used to read as a double tap.)
+const downs = new Map();
+let gestureMulti = false, lastTap = null;
+const cv = renderer.domElement;
+cv.addEventListener('pointerdown', ev => {
+  if (downs.size === 0) gestureMulti = false;
+  downs.set(ev.pointerId, {x: ev.clientX, y: ev.clientY, t: performance.now()});
+  if (downs.size > 1) { gestureMulti = true; lastTap = null; }
+});
+function lift(ev, cancelled) {
+  const d = downs.get(ev.pointerId);
+  downs.delete(ev.pointerId);
+  if (cancelled || !d || gestureMulti) { if (downs.size === 0 && gestureMulti) lastTap = null; return; }
+  const now = performance.now();
+  const tap = now - d.t < 250 && Math.hypot(ev.clientX - d.x, ev.clientY - d.y) < 10;
+  if (!tap) { lastTap = null; return; }
+  if (lastTap && now - lastTap.t < 320 && Math.hypot(ev.clientX - lastTap.x, ev.clientY - lastTap.y) < 30) {
+    lastTap = null;
+    const r = new THREE.Raycaster();
+    r.setFromCamera(new THREE.Vector2(ev.clientX / innerWidth * 2 - 1, -ev.clientY / innerHeight * 2 + 1), camera);
+    const hit = r.intersectObjects(meshes.filter(m => m.obj.visible && !(m.e.flags & 16)).map(m => m.obj), false)[0] || r.intersectObject(water)[0];
+    if (hit) { const off = hit.point.clone().sub(controls.target); controls.target.add(off); camera.position.add(off); want(); }
+  } else lastTap = {t: now, x: ev.clientX, y: ev.clientY};
+}
+cv.addEventListener('pointerup', ev => lift(ev, false));
+cv.addEventListener('pointercancel', ev => lift(ev, true));
+controls.addEventListener('change', want);
+addEventListener('resize', () => { camera.aspect = innerWidth / innerHeight; camera.updateProjectionMatrix(); renderer.setSize(innerWidth, innerHeight); want(); });
+
+goSpot('aerial');
+loop();
+start().catch(err => { $('#ltxt').textContent = 'Could not load the model: ' + err.message; console.error(err); });
+}
+</script>
+</body>
+</html>
